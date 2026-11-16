@@ -14,6 +14,8 @@ finishes after the window closes. Raycast Store submission is open work in issue
 - `src/worker.ts`: the extension's only link to the worker: `probe`, the job file in
   `~/Library/Caches/yt-music-capture/`, the detached launch, and the done link.
 - `src/tags.ts`, `src/destination.ts`: pure rules for tags, album, video ids and save paths. Tested.
+- `src/sign-in.ts`: sorts a failed lookup (sign-in request, blocked cookie file, other) and holds
+  the sign-in question's wording. Tested.
 - `scripts/retag.ts`: brings songs captured by older versions up to the current comment and Lyrics.
   `plan <folder> <plan.json>` looks each `SOURCE_URL` up once and prints each song's current and
   new values, so hand edits are seen before `apply <plan.json>` writes them. Same rules as a
@@ -58,6 +60,13 @@ finishes after the window closes. Raycast Store submission is open work in issue
   tracks YouTube.
 - A failed yt-dlp call is retried once with `--force-ipv4`; YouTube's bot checks and 403s are common
   over IPv6.
+- Browser cookies only on a per-video yes. When a lookup fails and yt-dlp's error suggests
+  `--cookies-from-browser`, the form asks once per video (`confirmAlert`) to retry with the
+  Sign-in Browser setting's browser; the job then carries those cookies for that video only. Never
+  add an always-on cookie mode: yt-dlp's wiki warns that an account used with yt-dlp can be banned,
+  and cookies tie every request to the owner's Google account. Every browser's cookies need Full
+  Disk Access for TinyCast: macOS blocks other apps' data (Safari's container, Chrome's profile),
+  and yt-dlp reports a blocked Chrome profile as "could not find chrome cookies database".
 
 **Audio, cover, tags**
 - Copy the AAC stream (format 140) into `.m4a`; never add a transcode. Apple Music cannot import

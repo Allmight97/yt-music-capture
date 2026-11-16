@@ -3,18 +3,21 @@ import {
   ActionPanel,
   Clipboard,
   closeMainWindow,
+  confirmAlert,
   Form,
   getPreferenceValues,
   LocalStorage,
   getSelectedText,
+  openExtensionPreferences,
   popToRoot,
   showHUD,
   showToast,
   Toast,
 } from "@raycast/api";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Layout, LAYOUTS, networkShares, songPath, volumeOf } from "./destination";
 import { albumArtistOf, fileComment, SongTags, suggestTags, videoIdOf, VideoInfo, watchUrl } from "./tags";
+import { browserName, lookupFailureOf, SignInBrowser, signInQuestion } from "./sign-in";
 import { doneLink, mountTable, probe, startCapture } from "./worker";
 
 type Preferences = {
@@ -23,8 +26,10 @@ type Preferences = {
   layout: Layout;
   mixAlbum: string;
   grouping: string;
-  cookiesFromBrowser: string;
+  signInBrowser: SignInBrowser;
 };
+
+type Problem = { text: string; fix?: "sign-in" | "settings" };
 
 const LOOKUP_DELAY_MS = 500;
 
@@ -71,7 +76,38 @@ export default function Command() {
   const [customFolder, setCustomFolder] = useState<string[]>([]);
   const [isRemembered, setIsRemembered] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string>();
+  const [problem, setProblem] = useState<Problem>();
+  const [signedInId, setSignedInId] = useState<string>();
+  const askedIds = useRef(new Set<string>());
+  const currentId = useRef<string | undefined>(undefined);
+  const browser = preferences.signInBrowser;
+  const cookiesFor = (id: string) => (id === signedInId ? browser : "none");
+
+  function showFailure(id: string, message: string, usedSignIn: boolean) {
+    const failure = lookupFailureOf(message);
+    if (failure.kind !== "sign-in") return setProblem({ text: failure.message });
+    if (browser === "none") {
+      return setProblem({
+        text: `${failure.title}. Set a Sign-in Browser to retry with your YouTube sign-in.`,
+        fix: "settings",
+      });
+    }
+    const name = browserName(browser);
+    if (usedSignIn) {
+      return setProblem({
+        text: `${failure.title}: still blocked with your ${name} sign-in. Check that ${name} is signed in to YouTube, and allow Keychain access if macOS asks.`,
+      });
+    }
+    setProblem({ text: `${failure.title}.`, fix: "sign-in" });
+    if (askedIds.current.has(id)) return;
+    askedIds.current.add(id);
+    confirmAlert({
+      title: failure.title,
+      message: signInQuestion(browser),
+      primaryAction: { title: `Retry with ${name}` },
+      dismissAction: { title: "Cancel" },
+    }).then((yes) => yes && currentId.current === id && setSignedInId(id));
+  }
 
   useEffect(() => {
     initialUrl().then(setUrl);
@@ -80,15 +116,16 @@ export default function Command() {
 
   useEffect(() => {
     const id = videoIdOf(url);
+    currentId.current = id;
     if (id && id === info?.id) return;
     setInfo(undefined);
-    setError(undefined);
+    setProblem(undefined);
     if (!id) return;
     let cancelled = false;
     let lookup: ReturnType<typeof probe> | undefined;
     const timer = setTimeout(() => {
       setIsLoading(true);
-      lookup = probe(watchUrl(id), preferences.cookiesFromBrowser);
+      lookup = probe(watchUrl(id), cookiesFor(id));
       lookup.result
         .then(async (found) => {
           const remembered = await recall(found);
@@ -99,7 +136,7 @@ export default function Command() {
           setCustomFolder(remembered?.customFolder ? [remembered.customFolder] : []);
           setIsRemembered(Boolean(remembered));
         })
-        .catch((e: Error) => !cancelled && setError(e.message))
+        .catch((e: Error) => !cancelled && showFailure(id, e.message, cookiesFor(id) !== "none"))
         .finally(() => !cancelled && setIsLoading(false));
     }, LOOKUP_DELAY_MS);
     return () => {
@@ -108,7 +145,7 @@ export default function Command() {
       lookup?.stop();
       setIsLoading(false);
     };
-  }, [url]);
+  }, [url, signedInId]);
 
   async function capture(chosen: Layout) {
     if (!info) return;
@@ -127,7 +164,7 @@ export default function Command() {
         destination,
         share: (await learnShares())[volumeOf(destination)] ?? "",
         volume: volumeOf(destination),
-        cookies: preferences.cookiesFromBrowser,
+        cookies: cookiesFor(info.id),
         grouping: preferences.grouping.trim(),
         id: info.id,
         doneLink: doneLink(),
@@ -153,7 +190,7 @@ export default function Command() {
     <Form
       isLoading={isLoading}
       actions={
-        info && (
+        info ? (
           <ActionPanel>
             <Action.SubmitForm title="Capture Song" onSubmit={() => capture(layout)} />
             <ActionPanel.Section title="Capture To">
@@ -167,7 +204,18 @@ export default function Command() {
               <Action title="Choose a Folder…" onAction={() => setLayout("custom")} />
             </ActionPanel.Section>
           </ActionPanel>
-        )
+        ) : problem?.fix === "sign-in" && browser !== "none" ? (
+          <ActionPanel>
+            <Action
+              title={`Retry with ${browserName(browser)} Sign-In`}
+              onAction={() => setSignedInId(currentId.current)}
+            />
+          </ActionPanel>
+        ) : problem?.fix === "settings" ? (
+          <ActionPanel>
+            <Action title="Open Extension Settings" onAction={openExtensionPreferences} />
+          </ActionPanel>
+        ) : undefined
       }
     >
       <Form.TextField
@@ -177,7 +225,7 @@ export default function Command() {
         value={url}
         onChange={setUrl}
       />
-      {error && <Form.Description title="Error" text={error} />}
+      {problem && <Form.Description title="Error" text={problem.text} />}
       {info && (
         <>
           <Form.Description title="Video" text={`${info.title}\n${info.channel}`} />

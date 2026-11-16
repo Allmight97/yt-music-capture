@@ -95,9 +95,9 @@
       "required": false
     },
     {
-      "name": "cookiesFromBrowser",
-      "title": "Use Cookies from Browser",
-      "description": "Pass a signed-in browser's cookies for age-restricted or bot-checked videos.",
+      "name": "signInBrowser",
+      "title": "Sign-in Browser",
+      "description": "When YouTube asks for a sign-in (a bot check or an age limit), offer to retry that video with this browser's YouTube sign-in. You are asked each time. None never asks.",
       "type": "dropdown",
       "default": "none",
       "required": false,
